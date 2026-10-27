@@ -121,6 +121,84 @@ class SessionCookieTests(unittest.TestCase):
         self.assertEqual(personio.load_session_cookies(str(self.session_file)), {})
 
 
+class TrackableProjectTests(unittest.TestCase):
+    def setUp(self):
+        self.session = Mock(spec=requests.Session)
+        self.session.cookies = requests.cookies.RequestsCookieJar()
+        self.session.cookies.set("ATHENA_SESSION", "private-session")
+        self.session.cookies.set("ATHENA-XSRF-TOKEN", DEPRECATED_TOKEN)
+        self.projects = [
+            {"id": {"id": "1234"}, "name": "750 Smart Meter Gateway", "parentProjectId": None},
+            {"id": {"id": "5678"}, "name": "6ZE00050 Steuern", "parentProjectId": {"id": "1234"}},
+        ]
+        self.session.post.return_value = self.project_response(self.projects)
+
+    def project_response(self, projects):
+        return response(body={"data": {"trackableProjects": {"projectsList": projects}}})
+
+    def fetch(self):
+        return personio.get_trackable_projects(
+            self.session, "https://example.app.personio.com/", 42
+        )
+
+    def test_queries_trackable_projects_for_configured_employee(self):
+        self.assertEqual(self.fetch(), self.projects)
+        args, kwargs = self.session.post.call_args
+        self.assertEqual(args, ("https://example.app.personio.com/graphql",))
+        operation = "TM_TrackableProjects_v2026090201"
+        self.assertEqual(kwargs["params"], {"op": operation})
+        self.assertEqual(
+            kwargs["json"], {"query": operation, "variables": {"personId": {"id": "42"}}}
+        )
+        self.assertEqual(kwargs["timeout"], 30)
+        self.assertFalse(kwargs["allow_redirects"])
+        self.assertNotIn("X-ATHENA-XSRF-TOKEN", kwargs["headers"])
+        self.assertEqual(kwargs["headers"]["Referer"], "https://example.app.personio.com/")
+        self.session.get.assert_not_called()
+
+    def test_keeps_real_xsrf_token(self):
+        self.session.cookies.set("ATHENA-XSRF-TOKEN", "real-xsrf-token")
+        self.fetch()
+        self.assertEqual(
+            self.session.post.call_args.kwargs["headers"]["X-ATHENA-XSRF-TOKEN"],
+            "real-xsrf-token",
+        )
+
+    def test_empty_project_list_is_valid(self):
+        self.session.post.return_value = self.project_response([])
+        self.assertEqual(self.fetch(), [])
+
+    def test_rejects_http_graphql_and_schema_failures(self):
+        malformed_json = response()
+        malformed_json._content = b"<html>Login</html>"
+        for result in [
+            response(status=302, content_type="text/html"),
+            response(status=401),
+            response(status=500),
+            malformed_json,
+            response(body={"errors": [{"message": "Unauthorized"}]}),
+            response(
+                body={
+                    "data": {"trackableProjects": {"projectsList": self.projects}},
+                    "errors": [{"message": "Partial result"}],
+                }
+            ),
+            response(body={"data": None}),
+            response(body={"data": {"trackableProjects": None}}),
+            response(body={"data": {"trackableProjects": {}}}),
+            self.project_response(None),
+            self.project_response({}),
+            self.project_response([{}]),
+            self.project_response([{"id": "1234", "name": "750 Gateway"}]),
+            self.project_response([{"id": {"id": ""}, "name": "750 Gateway"}]),
+            self.project_response([{"id": {"id": "1234"}, "name": None}]),
+        ]:
+            with self.subTest(status=result.status_code, body=result.text):
+                self.session.post.return_value = result
+                with self.assertRaises(RuntimeError):
+                    self.fetch()
+
+
 class AttendanceUploadTests(unittest.TestCase):
     def setUp(self):
         self.config = SimpleNamespace(

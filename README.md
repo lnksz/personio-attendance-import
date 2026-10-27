@@ -19,33 +19,26 @@ At the end of the day you can "transfer" your attendence from Toggl to Personio 
 
 The script expects a `config.py` file next to it, from which it can read out `PROFILE_ID, EMAIL` and other potentially sensitive information.
 
-Before running the app create on such file.
+Before running the app, create this file and export a `CONFIG` instance:
 
 ```python
-# Personio credentials
-EMAIL = 'me@corp.org'
-PASSWORD = os.environ['PERSO_PASS']
-PROFILE_ID = 123456  # This can be found in your personio profile URL
+import os
+from main import Config
 
-# Toggl Configuration
-TOGGL_WORKSPACE = 123123
-TOGGL_EMAIL = 'me@corp.com'
-TOGGL_PASSWORD = os.environ['TOGGL_PASS']
-
-# Personio Configuration
-HOST = "https://efr-gmbh.app.personio.com"
-ATTENDANCE_URL = f"{HOST}/svc/attendance-api/v1/days"
-PROJECTS_URL = f'{HOST}/api/v1/projects?filter[active]=1'
-LOGIN_URL = "https://login.personio.com/u/login/identifier"
-COMPANY_HASH = "longhash after email prompt, see 'state' in URL"
-
-# Project Mapping (define as an empty tuple if not used)
-# You can query the project list using PROJECTS_URL
-PROJECTS_MAPPING = group_mapping = (
-        # Personio   Internal/from toggl
-        ("12345",   "ABC123"), # Product X Development
-        ("67890",   "XYZ987"), # Product X Production
-    )
+HOST = "https://your-company.app.personio.com"
+CONFIG = Config(
+    EMAIL="me@corp.org",
+    PASSWORD=os.environ["PERSO_PASS"],
+    PROFILE_ID=123456,  # Employee whose attendance is imported; see their profile URL
+    TOGGL_WORKSPACE=123123,
+    TOGGL_EMAIL="me@corp.org",
+    TOGGL_PASSWORD=os.environ["TOGGL_PASS"],
+    HOST=HOST,
+    ATTENDANCE_URL=f"{HOST}/svc/attendance-api/v1/days",
+    LOGIN_URL="https://login.personio.com/u/login/identifier",
+    COMPANY_HASH="longhash after email prompt, see 'state' in URL",
+    NON_APPROVABLE=(),
+)
 ```
 
 Due to personio's "fantastic" login, playwright is needed.
@@ -56,6 +49,52 @@ uv run playwright install chromium-headless-shell
 
 If you want to use the wrapper scripts `log-*`, then it is required, that you store your secrets with
 [pass](https://www.passwordstore.org/) "the standard Unix password manager".
+
+## Project mapping
+
+After login, each import fetches the projects that `PROFILE_ID` can track in
+Personio. This uses the same employee-specific list as the attendance project
+picker, rather than a company-wide list of active projects. The request reuses
+the authenticated session:
+
+```http
+POST /graphql?op=TM_TrackableProjects_v2026090201
+Content-Type: application/json
+```
+
+```json
+{
+    "query": "TM_TrackableProjects_v2026090201",
+    "variables": {"personId": {"id": "123456"}}
+}
+```
+
+The importer reads `data.trackableProjects.projectsList` and builds the mapping
+from each project's `id.id` and `name`. Internal codes are read from the beginning
+of the name, allowing leading whitespace and a space, underscore, or hyphen after
+the code. Supported codes contain letters and digits or digits alone, for example:
+
+- `6ZE00050 Steuern aus dem SMGW` → `6ZE00050`
+- `6ZE00070_BPL-Operationalisierung` → `6ZE00070`
+- `Z2E15 Breitbandpowerline` → `Z2E15`
+- `750 Smart Meter Gateway` → `750`
+
+Codes match whole alphanumeric tokens in the Toggl client or project name,
+ignoring case. For example, `Gateway - 750` matches `750`, while `1750` and
+`750ABC` do not. Subprojects with their own internal code are included. Projects
+without a leading code are skipped with a warning. Entries without a matching
+trackable project retain their hours and comments and use no Personio project
+assignment.
+
+Duplicate internal codes in different Personio projects and Toggl entries matching
+multiple projects stop the import before attendance is uploaded. Failed requests,
+GraphQL errors (including errors returned with HTTP 200), and malformed project
+lists also stop the import before attendance is uploaded.
+A valid empty project list allows an import without project assignments.
+
+This is a private Personio frontend operation. If Personio changes it, update
+`TRACKABLE_PROJECTS_QUERY` in `personio.py` to match the attendance picker.
+The `login` command only authenticates and does not fetch projects.
 
 # Using the script
 

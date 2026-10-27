@@ -1,12 +1,39 @@
-from base64 import b64encode
-from loguru import logger
-from typing import Dict, List
 import csv
 import io
-import requests
+import re
 import uuid
+from base64 import b64encode
+from typing import Dict, List
+
+import requests
+from loguru import logger
 
 from personio import PersonioDay
+
+
+def extract_internal_project_id(name: str) -> str | None:
+    """Read a leading internal code, including numeric and legacy alphanumeric codes."""
+    match = re.match(r"^([A-Za-z0-9]*\d[A-Za-z0-9]*)(?=$|[\s_-])", name.strip())
+    return match.group(1).upper() if match else None
+
+
+def project_mapping_from_personio_projects(
+    projects: list[dict],
+) -> tuple[tuple[str, str, str], ...]:
+    mapping = {}
+    for project in projects:
+        project_id = project["id"]["id"]
+        name = project["name"].strip()
+        internal_id = extract_internal_project_id(name)
+        if internal_id is None:
+            logger.warning(f"Skipping Personio project {project_id}: no internal code in {name!r}")
+            continue
+        if internal_id in mapping and mapping[internal_id][0] != project_id:
+            raise ValueError(
+                f"Multiple trackable Personio projects use internal code {internal_id}"
+            )
+        mapping[internal_id] = (project_id, internal_id, name)
+    return tuple(mapping.values())
 
 
 class TogglTimeEntry:
@@ -37,11 +64,15 @@ class TogglTimeEntry:
         return self.__str__()
 
     def proj_toggl2personio(self):
-        """Converts Toggl client name which has the internal project ID, to Personio project ID"""
+        """Match complete internal codes in the Toggl client or project name."""
+        matches = set()
         for pers_id, internal_id, _ in self.project_mapping:
-            if internal_id in self.client or internal_id in self.project:
-                return pers_id
-        return None
+            code = rf"(?<![A-Za-z0-9]){re.escape(internal_id)}(?![A-Za-z0-9])"
+            if any(re.search(code, name, re.IGNORECASE) for name in (self.client, self.project)):
+                matches.add(pers_id)
+        if len(matches) > 1:
+            raise ValueError(f"Ambiguous Personio project mapping for {self.client!r} / {self.project!r}")
+        return next(iter(matches), None)
 
     def to_personio_period(self):
         return {

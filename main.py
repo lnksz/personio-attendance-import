@@ -1,13 +1,10 @@
-from personio import PersonioDay
-from dataclasses import dataclass
+import argparse
 import datetime
-import json
-import re
-import uuid
+import os
+from dataclasses import dataclass
+
 import requests
 from loguru import logger
-import argparse
-import os
 
 # Own modules
 import personio
@@ -29,15 +26,9 @@ class Config:
     # Personio Configuration
     HOST: str
     ATTENDANCE_URL: str
-    PROJECTS_URL: str
     LOGIN_URL: str
     COMPANY_HASH: str
     NON_APPROVABLE: tuple[str]
-
-    # Project Mapping (define as an empty tuple if not used)
-    # Personio ID from projects/filter[active]=1
-    # Personio internal project ID | EFR project ID | EFR project name
-    PROJECTS_MAPPING: tuple[tuple[str, str, str], ...]
 
 
 def require_config(command: str | None):
@@ -48,9 +39,9 @@ def require_config(command: str | None):
         if command != "login":
             required_names.extend(
                 [
+                    "HOST",
                     "ATTENDANCE_URL",
                     "PROFILE_ID",
-                    "PROJECTS_MAPPING",
                     "TOGGL_WORKSPACE",
                     "TOGGL_EMAIL",
                     "TOGGL_PASSWORD",
@@ -158,18 +149,17 @@ if __name__ == "__main__":
 
             raise RuntimeError("Login failed")
 
-        days = {}
-        entries = toggl.csv_to_toggl_entries(os.path.abspath(report), config.PROJECTS_MAPPING)
+        session = requests.Session()
+        session.cookies.update(pers_cookies)
+        projects = personio.get_trackable_projects(session, config.HOST, config.PROFILE_ID)
+        project_mapping = toggl.project_mapping_from_personio_projects(projects)
+        entries = toggl.csv_to_toggl_entries(os.path.abspath(report), project_mapping)
         worked_seconds = toggl.worked_duration(entries)
         logger.info(f"Worked: {worked_seconds // 3600:02d}:{worked_seconds % 3600 // 60:02d}")
         toggl.sanitize_toggl_entries(entries)
         days = toggl.toggl_entries_to_personio_days(entries)
 
-        session = requests.Session()
-        session.cookies.update(pers_cookies)
-
         for date, day in days.items():
-            attendance = day.to_personio_attendance(config.PROFILE_ID)
             is_registered = personio.log_toggl_day_in_personio(
                 session, config, day, date, pers_cookies
             )

@@ -304,11 +304,60 @@ def login(
         return cookies
 
 
-def get_projects(session: requests.Session, projects_url: str) -> requests.Response:
-    response = session.get(projects_url, headers={"Accept": "application/json"})
-    logger.debug("Projects:")
-    logger.trace(f"Headers: {str(response.headers)}\nResponse:{response.text[:256]}\n")
-    return response
+TRACKABLE_PROJECTS_QUERY = "TM_TrackableProjects_v2026090201"
+
+
+def get_trackable_projects(session: requests.Session, host: str, employee_id: int) -> list[dict]:
+    """Fetch the projects available in the employee's attendance project picker."""
+    host = host.rstrip("/")
+    headers = {"Accept": "application/json", "Referer": host + "/"}
+    token = session.cookies.get("ATHENA-XSRF-TOKEN", "")
+    if token and not token.endswith(".deprecated"):
+        headers["X-ATHENA-XSRF-TOKEN"] = token
+
+    response = session.post(
+        host + "/graphql",
+        params={"op": TRACKABLE_PROJECTS_QUERY},
+        json={
+            "query": TRACKABLE_PROJECTS_QUERY,
+            "variables": {"personId": {"id": str(employee_id)}},
+        },
+        headers=headers,
+        timeout=30,
+        allow_redirects=False,
+    )
+    if response.status_code != 200:
+        raise RuntimeError(
+            f"Failed to fetch trackable Personio projects: HTTP {response.status_code}"
+        )
+    try:
+        result = response.json()
+    except ValueError as exc:
+        raise RuntimeError("Invalid JSON in trackable Personio projects response") from exc
+    if not isinstance(result, dict) or result.get("errors"):
+        raise RuntimeError("Personio rejected the trackable projects query")
+    try:
+        projects = result["data"]["trackableProjects"]["projectsList"]
+    except (KeyError, TypeError) as exc:
+        raise RuntimeError("Invalid trackable Personio project list") from exc
+    if not isinstance(projects, list):
+        raise RuntimeError("Invalid trackable Personio project list")
+    for project in projects:
+        try:
+            project_id = project["id"]["id"]
+            name = project["name"]
+        except (KeyError, TypeError) as exc:
+            raise RuntimeError("Invalid trackable Personio project") from exc
+        if (
+            not isinstance(project_id, str)
+            or not project_id.strip()
+            or not isinstance(name, str)
+            or not name.strip()
+        ):
+            raise RuntimeError("Invalid trackable Personio project ID or name")
+
+    logger.info(f"Fetched {len(projects)} trackable Personio projects for employee {employee_id}")
+    return projects
 
 
 def _normalize_blacklist(blacklist: tuple[str, ...] | list[str] | str | None) -> list[str]:
