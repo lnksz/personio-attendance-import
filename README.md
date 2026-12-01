@@ -64,7 +64,8 @@ Content-Type: application/json
 
 ```json
 {
-    "query": "TM_TrackableProjects_v2026090201",
+    "query": "83db1f676468d04dbf8a7ac3756226b7d9d690fa105725b7e2f394c64917764a",
+    "operationName": "TM_TrackableProjects_v2026090201",
     "variables": {"personId": {"id": "123456"}}
 }
 ```
@@ -92,8 +93,15 @@ GraphQL errors (including errors returned with HTTP 200), and malformed project
 lists also stop the import before attendance is uploaded.
 A valid empty project list allows an import without project assignments.
 
-This is a private Personio frontend operation. If Personio changes it, update
-`TRACKABLE_PROJECTS_QUERY` in `personio.py` to match the attendance picker.
+The operation name and hash come from Personio's shared Time and Money frontend
+and apply to tenants using that version of the query. `HOST`, the authenticated
+session, and `PROFILE_ID` select the tenant and employee.
+[Personio frontend bundle](https://assets.cdn.personio.de/artifact-service/product-area/time-money/9756.81197fa8f0a53336201e.js)
+
+The production gateway looks up the persisted query by hash. If the attendance
+picker changes this private operation, check
+`TRACKABLE_PROJECTS_OPERATION` and `TRACKABLE_PROJECTS_QUERY_HASH` in `personio.py`
+against the current frontend request.
 The `login` command only authenticates and does not fetch projects.
 
 # Using the script

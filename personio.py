@@ -304,7 +304,8 @@ def login(
         return cookies
 
 
-TRACKABLE_PROJECTS_QUERY = "TM_TrackableProjects_v2026090201"
+TRACKABLE_PROJECTS_OPERATION = "TM_TrackableProjects_v2026090201"
+TRACKABLE_PROJECTS_QUERY_HASH = "83db1f676468d04dbf8a7ac3756226b7d9d690fa105725b7e2f394c64917764a"
 
 
 def get_trackable_projects(session: requests.Session, host: str, employee_id: int) -> list[dict]:
@@ -317,9 +318,10 @@ def get_trackable_projects(session: requests.Session, host: str, employee_id: in
 
     response = session.post(
         host + "/graphql",
-        params={"op": TRACKABLE_PROJECTS_QUERY},
+        params={"op": TRACKABLE_PROJECTS_OPERATION},
         json={
-            "query": TRACKABLE_PROJECTS_QUERY,
+            "query": TRACKABLE_PROJECTS_QUERY_HASH,
+            "operationName": TRACKABLE_PROJECTS_OPERATION,
             "variables": {"personId": {"id": str(employee_id)}},
         },
         headers=headers,

@@ -148,7 +148,12 @@ class TrackableProjectTests(unittest.TestCase):
         operation = "TM_TrackableProjects_v2026090201"
         self.assertEqual(kwargs["params"], {"op": operation})
         self.assertEqual(
-            kwargs["json"], {"query": operation, "variables": {"personId": {"id": "42"}}}
+            kwargs["json"],
+            {
+                "query": "83db1f676468d04dbf8a7ac3756226b7d9d690fa105725b7e2f394c64917764a",
+                "operationName": operation,
+                "variables": {"personId": {"id": "42"}},
+            },
         )
         self.assertEqual(kwargs["timeout"], 30)
         self.assertFalse(kwargs["allow_redirects"])
@@ -174,6 +179,7 @@ class TrackableProjectTests(unittest.TestCase):
         for result in [
             response(status=302, content_type="text/html"),
             response(status=401),
+            response(status=404),
             response(status=500),
             malformed_json,
             response(body={"errors": [{"message": "Unauthorized"}]}),
